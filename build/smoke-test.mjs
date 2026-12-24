@@ -71,10 +71,12 @@ child.stdout.on("data", (chunk) => {
 
     if (message.id === 2) {
       const toolNames = message.result?.tools?.map((tool) => tool.name) || [];
-      if (toolNames.includes("query_sql")) {
+      const requiredTools = ["query_sql", "query_bizlog"];
+      const missingTools = requiredTools.filter((name) => !toolNames.includes(name));
+      if (missingTools.length === 0) {
         finish(0, `冒烟测试通过：${executableName} 可用，工具列表 = ${toolNames.join(", ")}`);
       }
-      finish(1, `冒烟测试失败：工具列表中缺少 query_sql。\n${line}`);
+      finish(1, `冒烟测试失败：工具列表中缺少 ${missingTools.join(", ")}。\n${line}`);
     }
   }
 });

@@ -1,6 +1,6 @@
 # h3yun-sql-troubleshooter
 
-一个给 AI 使用的氚云 SQL 查询 MCP 工具。AI 可以调用 `query_sql`，把只读 SQL 发送到氚云平台接口执行，并拿到真实数据结果；辅助排查氚云业务问题是它的典型使用场景之一。
+一个给 AI 使用的氚云查询 MCP 工具。AI 可以调用 `query_sql` 把只读 SQL 发送到氚云平台接口执行并拿到真实数据结果，也可以调用 `query_bizlog` 查询某条表单数据的数据日志和字段修改历史；辅助排查氚云业务问题是它的典型使用场景之一。
 
 ## 下载编译版（推荐，无需安装 Node）
 
@@ -118,11 +118,46 @@ C:\workspace\h3yun-projects
 
 返回给 AI 使用的氚云 SQL 查询指南，说明如何根据 `cmax.json`、`fields.md`、业务表和系统表规则定位表单、字段和数据库表名。
 
+### query_bizlog
+
+查询某条表单数据的数据日志（操作日志、字段修改历史），返回便于人和 AI 阅读的 Markdown。主表与子表日志通过两个平台接口获取，但对 AI 只暴露这一个工具，结果会合并到同一份 Markdown 中。
+
+入参示例：
+
+```json
+{
+  "schemaCode": "D000001Example",
+  "bizObjectId": "OBJECT_ID_PLACEHOLDER",
+  "projectDir": "D:/workspace/h3yun-app"
+}
+```
+
+行为说明：
+
+- 接口只能查询当前时间往前 180 天内的记录，更早的日志无法获取，且暂不记录「关联多选」控件；请仅在用户明确要求查看修改历史或排查变更原因时调用，不要随意批量查询。
+- 默认 `sortDirection=1` 按日志时间降序（最新在前）返回前 20 条主表日志；传 `sortDirection=0` 则按日志时间正序（最早在前）返回；结果顶部会标明排序方向和数据日志范围（最近 180 天）。
+- 每条日志标题按「操作人 · 操作类型中文 · 日志时间」展示；有 `description` 时在标题下方用引用块展示（如自动化更新的触发来源）；同时列出操作人、用户 ID、操作类型（中文映射，未列出的类型原样显示）、日志时间、ActionId。
+- 操作类型中文映射：`normal:insert` 新增、`normal:update` 编辑、`rollup:update` 汇总计算更新、`other:update` 其他更新、`automation:update` 自动化更新、`automation:insert` 自动化新增；未列出的类型原样显示。
+- 字段明细表格展示字段名称、字段编码、`dataType`、旧值、新值，并标注空值、空字符串和值转换失败；`dataType=41` 的字段会标注为子表，旧值/新值列显示为 `—`，对应子表行变更在下方子表小节展开。
+- 主表日志中 `dataType=41` 的子表字段会自动使用该条日志的 `actionId` 调用子表日志接口，把子表行变更按子表分组合并到对应日志下方。每个子表按每页 100 行自动拉全（最多 10 页），每行展示 `parentIndex`、子表行 ObjectId、`actionType` 和字段旧值/新值。
+- 返回条数达到 `limit` 时，结果末尾会给出建议的下一跳 `offset` 和页码（如 `offset=20（第 2 页）`）：降序时继续往前查更早的日志，正序时继续往后查更晚的日志；并提示下一页为空或条数不足时可停止翻页。
+
+参数：
+
+- `schemaCode` 必填，表单编码（业务表 `i_表单编码` 去掉 `i_` 前缀）。
+- `bizObjectId` 必填，目标数据的 ObjectId；不知道时可先用 `query_sql` 查询 `i_表单编码` 获得。
+- `projectDir` 必填，规则与 `query_sql` 相同。
+- `offset` 默认 0（第 1 页），表示已跳过的日志条数：默认 `limit=20` 时，`offset=20` 为第 2 页、`offset=40` 为第 3 页，以此类推。降序（`sortDirection=1`）时用于继续往前查看更早的日志，正序（`sortDirection=0`）时用于继续往后查看更晚的日志；保持 `schemaCode`、`bizObjectId`、`sortDirection` 不变，把 `offset` 设为已返回条数再次调用。
+- `limit` 默认 20、最大 100；`sortDirection` 默认 1（按日志时间降序，最新在前），传 0 则按日志时间正序（最早在前）；`ignoreNumericalPrecision` 默认 true。以上参数均透传给氚云接口。
+
 ## 实现约定
 
 工具默认调用氚云平台内置接口：
 
 - SQL 预览接口：`/rx-report/integrate/data-source/v1/customsql/previewSql`
+- 数据日志接口：`/v1/toolkit/bizlog/datalogs/detail`
+- 子表数据日志接口：`/v1/toolkit/bizlog/datalogs/detail/child`
+
 正式执行用户 SQL 前，工具优先读取根 `cmax.json` 中共享的 `systemUserId`；如果缺少该字段，会先通过报表接口查询 `System` 用户的 `ObjectId`，再用该用户上下文调用 SQL 预览接口。
 
 请求头使用：
@@ -147,6 +182,7 @@ https://h3yunpro.github.io/docs/database/
 ```bash
 npm ci
 npm run build        # 生成 dist/h3yun-sql-troubleshooter-<平台>-<架构>[.exe]
+npm run test:format  # 运行数据日志 Markdown 格式化单元测试
 npm run test:smoke   # 启动可执行程序做一次 MCP 握手，确认可用
 ```
 
